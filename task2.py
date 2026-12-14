@@ -1,4 +1,7 @@
-from task1 import MOG
+import argparse
+from pathlib import Path
+from task1 import DEFAULT_INPUT, load_frame
+from background_model import create_model
 import numpy as np
 import cv2 
 from scipy.spatial import distance
@@ -39,7 +42,7 @@ class Kalman_filter :
     def predict(self):
         # Predict where the person SHOULD be
         prediction = self.kalman_filter.predict()
-        return (int(prediction[0]), int(prediction[1]))
+        return (int(prediction[0, 0]), int(prediction[1, 0]))
     
     def update(self, new_pos):
         # Update with the ACTUAL position found by MOG
@@ -112,26 +115,13 @@ class Persons_tracker:
 
 
 
-def count_people (sequence_of_images):
-    if (len(sequence_of_images) == 0 or len(sequence_of_images) < 15):
-        print("The minimum sequences of frames is 15. please pass" \
-        " a sequence of at least  15 frames ")
-        return False
+def count_people(sequence_of_images, show=True):
+    if len(sequence_of_images) < 15:
+        raise ValueError("Pass at least 15 image frames.")
     first_image = sequence_of_images[0]
-    H,W,channels = first_image.shape
-    mog = MOG(height=H, width=W, number_of_gaussians=3, background_thresh=0.5, lr=0.1)
-
-    
-    # Reshape init_img to (H, W, 1, 3) to broadcast to all Gaussians
-    init_img_reshaped = first_image[:, :, None, :]
-
-    # Set the Means (mus) of ALL Gaussians to the pixel values of the first frame
-    mog.mus = np.tile(init_img_reshaped, (1, 1, mog.number_of_gaussians, 1))
-    
-
-    
-    #Increase initial variance slightly to be more forgiving at the start
-    mog.sigmaSQs[:] = 200.0
+    if any(image is None or image.shape != first_image.shape for image in sequence_of_images):
+        raise ValueError("All frames must be readable and have the same dimensions.")
+    mog = create_model(first_image, learning_rate=0.1)
 
     # Create a tracker that will track how many objects in the frame.
     tracker = Persons_tracker(max_dist_travelled_per_frame=70)
@@ -162,30 +152,29 @@ def count_people (sequence_of_images):
         # 3. Draw Results
         for obj in tracked_objects:
             # Get the PREDICTED position from Kalman Filter
-            px = int (obj.kalman_filter.statePost[0])
-            py = int (obj.kalman_filter.statePost[1]) 
+            px = int(obj.kalman_filter.statePost[0, 0])
+            py = int(obj.kalman_filter.statePost[1, 0]) 
                 
             cv2.circle(frame, (px, py), 5, (0, 0, 255), -1) 
-        cv2.imshow('Noisy Foreground Mask', label_img)
-        cv2.imshow('Foreground Mask', foreground_mask)
-        cv2.imshow('Tracked People', frame)
-        cv2.waitKey(0)
-        
-           
-        # Print how many persons detected till this frame
-        #print (f"Till frame number {i} we count {len(tracked_objects)} persons in the video")
-    cv2.destroyAllWindows() 
+        if show:
+            cv2.imshow("Noisy Foreground Mask", label_img)
+            cv2.imshow("Foreground Mask", foreground_mask)
+            cv2.imshow("Tracked People", frame)
+            cv2.waitKey(0)
+    if show:
+        cv2.destroyAllWindows()
     return len(tracked_objects)
 
 
-def main ():
+def main():
+    parser = argparse.ArgumentParser(description="Count tracked foreground objects.")
+    parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT)
+    parser.add_argument("--no-show", action="store_true", help="Do not open OpenCV windows.")
+    args = parser.parse_args()
+    images = [load_frame(args.input_dir, index) for index in range(1, 16)]
+    count = count_people(images, show=not args.no_show)
+    print(f"Estimated people count: {count}")
 
-    sequence_of_images = []
-    for i in range(1,16):#display first 3 labeled foreground images
-        img = cv2.imread('imgs/{:04d}.jpg'.format(i))
-        sequence_of_images.append(img)
-    number_of_people = count_people(sequence_of_images)
-    print (f"We found {number_of_people} in the video ")
 
-if __name__ ==  "__main__":
+if __name__ == "__main__":
     main()
